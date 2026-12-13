@@ -261,16 +261,16 @@ fn read_loop_filter_params(r: &mut BitReader<'_>, h: &mut Vp9UncompressedHeader)
     if mode_ref_delta_enabled != 0 {
         let mode_ref_delta_update = r.f(1);
         if mode_ref_delta_update != 0 {
-            for i in 0..4 {
+            for value in &mut h.loop_filter_ref_deltas {
                 let update_ref_delta = r.f(1);
                 if update_ref_delta != 0 {
-                    h.loop_filter_ref_deltas[i] = r.s(6);
+                    *value = r.s(6);
                 }
             }
-            for i in 0..2 {
+            for value in &mut h.loop_filter_mode_deltas {
                 let update_mode_delta = r.f(1);
                 if update_mode_delta != 0 {
-                    h.loop_filter_mode_deltas[i] = r.s(6);
+                    *value = r.s(6);
                 }
             }
         }
@@ -299,15 +299,15 @@ fn read_segmentation_params(r: &mut BitReader<'_>, h: &mut Vp9UncompressedHeader
         let update_map = r.f(1);
         h.segmentation_update_map = update_map as u8;
         if update_map != 0 {
-            for i in 0..7 {
+            for value in &mut h.mb_segment_tree_probs {
                 let prob_coded = r.f(1);
-                h.mb_segment_tree_probs[i] = if prob_coded != 0 { r.f(8) as u8 } else { 255 };
+                *value = if prob_coded != 0 { r.f(8) as u8 } else { 255 };
             }
             let temporal_update = r.f(1);
             h.segmentation_temporal_update = temporal_update as u8;
-            for i in 0..3 {
+            for value in &mut h.segment_pred_probs {
                 let prob_coded = if temporal_update != 0 { r.f(1) } else { 0 };
-                h.segment_pred_probs[i] = if prob_coded != 0 { r.f(8) as u8 } else { 255 };
+                *value = if prob_coded != 0 { r.f(8) as u8 } else { 255 };
             }
         }
         let update_data = r.f(1);
