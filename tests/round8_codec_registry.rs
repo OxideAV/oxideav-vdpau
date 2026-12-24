@@ -14,7 +14,7 @@
 //! `caps.implementation` string — so it stays green against the
 //! published producer crate.
 
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "fullrust"))]
 #![cfg(feature = "registry")]
 
 use oxideav_core::{CodecCapabilities, CodecId, RuntimeContext};

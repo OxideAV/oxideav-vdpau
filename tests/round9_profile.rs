@@ -15,7 +15,7 @@
 //! exercises the typed enum and the engine's static `CODEC_QUERIES`
 //! contract — so no `cargo test` skip-friendly fallback is required.
 
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "fullrust"))]
 
 use oxideav_vdpau::Profile;
 

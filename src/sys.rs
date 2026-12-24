@@ -669,10 +669,13 @@ const LIBX11: &str = "libX11.so.6";
 
 fn load_vtable() -> Result<Vtable, String> {
     // `Bindings::load` resolves every declared symbol up front and
-    // fails (with the symbol's name) if one is missing; the signatures
-    // are asserted by the `unsafe extern` blocks above.
-    let vdpau = LibVdpau::load(open(LIBVDPAU)?).map_err(|e| format!("{LIBVDPAU}: {e}"))?;
-    let x11 = LibX11::load(open(LIBX11)?).map_err(|e| format!("{LIBX11}: {e}"))?;
+    // fails (with the symbol's name) if one is missing.
+    // SAFETY: the declarations above mirror the stable C ABI of
+    // libvdpau.so.1 and libX11.so.6, and each `Bindings` struct owns the
+    // library it resolved from, so the symbols never outlive it.
+    let vdpau =
+        unsafe { LibVdpau::load(open(LIBVDPAU)?) }.map_err(|e| format!("{LIBVDPAU}: {e}"))?;
+    let x11 = unsafe { LibX11::load(open(LIBX11)?) }.map_err(|e| format!("{LIBX11}: {e}"))?;
     Ok(Vtable { vdpau, x11 })
 }
 

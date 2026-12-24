@@ -1,6 +1,6 @@
 //! Round 4 integration test: MPEG-2 I-frame end-to-end decode.
 
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "fullrust"))]
 
 use oxideav_vdpau::{Display, Mpeg2VdpauDecoder, VdpDevice, sys};
 

@@ -1,4 +1,4 @@
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "fullrust"))]
 //! Linux VDPAU hardware decode bridge.
 //!
 //! This crate is a **runtime-loaded** bridge to the
@@ -16,7 +16,8 @@
 //!   API; symbol resolution is plain dlsym for the bootstrap and
 //!   `VdpGetProcAddress` for everything else.
 //!
-//! The crate is gated to `cfg(target_os = "linux")` at the source
+//! The crate is gated to Linux and fullrust (`cfg(any(target_os = "linux",
+//! target_os = "fullrust"))`) at the source
 //! level: on macOS / Windows the entire crate compiles to an empty
 //! rlib, and consumers (umbrella `oxideav`) gate the `register` call
 //! behind the same cfg.

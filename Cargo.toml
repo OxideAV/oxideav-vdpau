@@ -20,9 +20,9 @@ oxideav-core = { version = "0.1", optional = true }
 
 # dlsym (runtime dlopen/dlsym bindings) is only pulled on Linux
 # targets — every non-linux build ships a stub `register()` that's a
-# no-op (the entire crate body is `#![cfg(target_os = "linux")]`).
-[target.'cfg(target_os = "linux")'.dependencies]
-dlsym = "0.0.2"
+# no-op (the entire crate body is `#![cfg(any(target_os = "linux", target_os = "fullrust"))]`).
+[target.'cfg(any(target_os = "linux", target_os = "fullrust"))'.dependencies]
+dlsym = "0.2.1"
 # Shared minimal IDR/keyframe header parser — H.264 / HEVC / AV1.
 # The vdpau bridge feeds parsed SPS/PPS/slice fields into
 # `VdpPictureInfoH264` / `VdpPictureInfoHEVC`. Standalone-publishable
@@ -32,7 +32,7 @@ dlsym = "0.0.2"
 oxideav-bitstream = "0.0"
 # Distributed-slice auto-registration into `oxideav_core::REGISTRARS`
 # via the `oxideav_core::register!` macro. Linux-only because the
-# entire crate body is `#![cfg(target_os = "linux")]`. Optional +
+# entire crate body is `#![cfg(any(target_os = "linux", target_os = "fullrust"))]`. Optional +
 # gated behind `registry` so default-features=false consumers don't
 # pull it in.
 linkme = { version = "0.3", optional = true }
@@ -45,3 +45,6 @@ default = ["registry"]
 # registry. Default-on; turn off for tooling that just wants the raw
 # VDPAU bridge bindings without the framework.
 registry = ["dep:oxideav-core", "dep:linkme"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("fullrust"))'] }

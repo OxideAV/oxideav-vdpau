@@ -7,7 +7,7 @@
 //! NVIDIA workstation this crate targets, every assertion below
 //! holds.
 
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "fullrust"))]
 
 #[cfg(feature = "registry")]
 #[test]

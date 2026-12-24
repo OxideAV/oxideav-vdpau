@@ -8,7 +8,7 @@
 //! with NVIDIA + libvdpau + an active X server (which is where this
 //! crate is developed and validated) all five tests pass.
 
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "fullrust"))]
 
 use oxideav_vdpau::{Display, VdpDevice, sys};
 
@@ -79,7 +79,7 @@ fn vdp_device_reports_information_string() {
         "VdpGetInformationString returned an empty string"
     );
     eprintln!("VDPAU implementation banner: {info}");
-    if cfg!(target_os = "linux") && info.contains("NVIDIA") {
+    if cfg!(any(target_os = "linux", target_os = "fullrust")) && info.contains("NVIDIA") {
         // On the NVIDIA workstation this assertion holds; on Mesa/AMD
         // the banner mentions "Nouveau" or the radeon driver.
         // We've already verified non-empty; the NVIDIA check is just

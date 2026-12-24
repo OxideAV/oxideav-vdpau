@@ -4,7 +4,7 @@
 //! server / no NVIDIA driver is reachable, hard-asserts when those
 //! prerequisites are met.
 
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "fullrust"))]
 
 use oxideav_vdpau::{Display, VdpDevice, Vp9VdpauDecoder, sys};
 

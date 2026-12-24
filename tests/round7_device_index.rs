@@ -7,7 +7,7 @@
 //! Some(0) are accepted, anything else errors) and skip cleanly when
 //! no VDPAU device is reachable on this host.
 
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "fullrust"))]
 #![cfg(feature = "registry")]
 
 #[test]

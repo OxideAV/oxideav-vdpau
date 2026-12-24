@@ -5,7 +5,7 @@
 //! NVIDIA driver is treated as "skip with diagnostic, don't fail the
 //! suite". Failures from the actual VDPAU calls *are* asserted.
 
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "fullrust"))]
 
 use oxideav_vdpau::{Display, H264VdpauDecoder, VdpDevice, sys};
 
