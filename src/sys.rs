@@ -27,6 +27,7 @@
 //! freely under the workspace's clean-room policy — they're the
 //! equivalent of `<stdio.h>`.
 
+use crate::device::VdpError;
 use dlsym::{Bindings, Library};
 use std::ffi::c_void;
 use std::sync::OnceLock;
@@ -677,6 +678,27 @@ fn load_vtable() -> Result<Vtable, String> {
         unsafe { LibVdpau::load(open(LIBVDPAU)?) }.map_err(|e| format!("{LIBVDPAU}: {e}"))?;
     let x11 = unsafe { LibX11::load(open(LIBX11)?) }.map_err(|e| format!("{LIBX11}: {e}"))?;
     Ok(Vtable { vdpau, x11 })
+}
+
+/// Makes a function pointer that libvdpau or its driver returned at run
+/// time (`VdpGetProcAddress` and what it hands out) callable from this
+/// program.
+///
+/// In a static fullrust binary such a raw pointer jumps straight into
+/// foreign code with the program's own thread pointer and crashes;
+/// [`Library::wrap`] routes it through the same trampoline as an exported
+/// symbol. On other targets it returns `f` unchanged.
+///
+/// # Safety
+///
+/// `f` must be a function of type `F` that stays valid while libvdpau is
+/// loaded; it stays loaded for the life of the process.
+pub(crate) unsafe fn adopt<F: dlsym::SymbolType + Copy>(f: F) -> Result<F, VdpError> {
+    let vt = vtable().map_err(VdpError::other)?;
+    // SAFETY: forwarded to the caller; `vt` is `'static`.
+    unsafe { vt.vdpau.library().wrap(f) }
+        .map(|sym| unsafe { sym.into_inner() })
+        .map_err(|e| VdpError::other(format!("VDPAU function pointer: {e}")))
 }
 
 fn open(path: &str) -> Result<Library, String> {

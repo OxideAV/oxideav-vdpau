@@ -148,6 +148,9 @@ impl Display {
         // documented VDPAU contract is that the callee writes a
         // valid function pointer.
         let get_proc: VdpGetProcAddress = unsafe { get_proc.assume_init() };
+        // SAFETY: `get_proc` is libvdpau's dispatch entry of that type and
+        // stays valid while the library is loaded (for the process).
+        let get_proc = unsafe { sys::adopt(get_proc) }?;
 
         // Resolve the post-bootstrap dispatch table.
         let dispatch = Arc::new(Dispatch::resolve(device, get_proc)?);
@@ -203,7 +206,7 @@ impl Dispatch {
     fn resolve(device: sys::VdpDevice, get_proc: VdpGetProcAddress) -> Result<Self, VdpError> {
         // Helper: ask VDPAU for the function pointer for `id` and
         // transmute to the right Rust signature.
-        unsafe fn fetch<F: Copy>(
+        unsafe fn fetch<F: dlsym::SymbolType + Copy>(
             device: sys::VdpDevice,
             get_proc: VdpGetProcAddress,
             id: sys::VdpFuncId,
@@ -230,7 +233,9 @@ impl Dispatch {
             // documented signature; F is chosen to match per call
             // site, and the size assert above guards against accidental
             // mis-typing on exotic ABIs.
-            Ok(unsafe { std::mem::transmute_copy::<*mut c_void, F>(&out) })
+            let f = unsafe { std::mem::transmute_copy::<*mut c_void, F>(&out) };
+            // SAFETY: `f` is a driver function of type `F`.
+            unsafe { sys::adopt(f) }
         }
 
         // SAFETY: see `fetch`.
