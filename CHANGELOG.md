@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.5](https://github.com/OxideAV/oxideav-vdpau/compare/v0.0.4...v0.0.5) - 2026-12-24
+
+### Other
+
+- Wrap VDPAU dispatch functions so static builds can call them
+- Load VDPAU with dlsym 0.2 and build for fullrust
+
 ## [0.0.4](https://github.com/OxideAV/oxideav-vdpau/compare/v0.0.3...v0.0.4) - 2026-12-13
 
 ### Other
