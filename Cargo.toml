@@ -16,7 +16,7 @@ categories = ["multimedia::encoding", "multimedia::video", "hardware-support"]
 # `oxideav-core` is gated behind the default-on `registry` feature so
 # tooling consumers can depend on `oxideav-vdpau` with
 # `default-features = false` and avoid the framework dependency tree.
-oxideav-core = { version = "0.1", optional = true }
+oxideav-core = { version = "0.3", optional = true }
 
 # dlsym (runtime dlopen/dlsym bindings) is only pulled on Linux
 # targets — every non-linux build ships a stub `register()` that's a
