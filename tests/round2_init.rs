@@ -6,7 +6,7 @@
 //! (no VDPAU backend driver, locked GPU, etc.) the test prints a
 //! diagnostic and returns instead of panicking. On a workstation
 //! with NVIDIA + libvdpau + an active X server (which is where this
-//! crate is developed and validated) all five tests pass.
+//! crate is developed and validated) the tests exercise the live driver.
 
 #![cfg(any(target_os = "linux", target_os = "fullrust"))]
 
@@ -164,4 +164,32 @@ fn decoder_caps_h264_high_supported_on_nvidia() {
         caps.max_width,
         caps.max_height
     );
+}
+
+#[test]
+fn child_resources_keep_the_device_and_display_alive() {
+    let Ok(display) = Display::open_from_env() else {
+        eprintln!("skipping lifetime test (no X display)");
+        return;
+    };
+    let Ok(device) = display.create_vdp_device() else {
+        eprintln!("skipping lifetime test (no VDPAU backend)");
+        return;
+    };
+    drop(display);
+    assert!(device.api_version().unwrap() >= 1);
+    let surface = device
+        .create_video_surface(sys::VDP_CHROMA_TYPE_420, 64, 64)
+        .unwrap();
+    let decoder = device
+        .create_decoder(sys::VDP_DECODER_PROFILE_H264_HIGH, 64, 64, 2)
+        .ok();
+    drop(device);
+    // Release the final resource on a different thread.
+    std::thread::spawn(move || {
+        drop(decoder);
+        drop(surface);
+    })
+    .join()
+    .unwrap();
 }

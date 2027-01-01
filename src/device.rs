@@ -13,13 +13,13 @@
 //!    immediately.
 //! 3. Methods on [`VdpDevice`] (the safe wrapper, not the raw
 //!    `u32` ID alias in `sys`) call those resolved entries.
-//! 4. `Drop for VdpDevice` calls `VdpDeviceDestroy`. `Drop for
-//!    Display` calls `XCloseDisplay`.
+//! 4. The last surface, decoder or device releases the native device.
+//!    Its X connection remains open through `VdpDeviceDestroy`.
 
 use std::ffi::{CStr, CString, c_void};
 use std::mem::MaybeUninit;
 use std::ptr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::sys::{
     self, FnVdpDecoderCreate, FnVdpDecoderDestroy, FnVdpDecoderQueryCapabilities,
@@ -77,19 +77,25 @@ impl std::error::Error for VdpError {}
 
 // ─────────────────────────── Display ─────────────────────────────────────────
 
-/// X11 `Display*` connection. Owns the pointer; closes it on drop.
-///
-/// `Display` is `Send` but **not** `Sync`: Xlib without
-/// `XInitThreads` is not thread-safe even for read-only access. The
-/// bridge uses one Display per thread or external synchronisation.
-pub struct Display {
+// The driver loader shares process state across independent X displays.
+// Serialise device creation and destruction, leaving decoding parallel.
+static DEVICE_LIFECYCLE: Mutex<()> = Mutex::new(());
+
+struct Connection {
     raw: *mut XDisplay,
 }
 
-// SAFETY: Xlib explicitly allows transferring a Display* between
-// threads as long as access is serialised. We don't expose `&Display`
-// methods that perform concurrent writes on the same connection.
-unsafe impl Send for Display {}
+// SAFETY: XInitThreads runs before this crate opens a connection.
+// Only Display exposes access. Devices retain the allocation until the
+// last driver operation finishes, then close it once on the final thread.
+unsafe impl Send for Connection {}
+unsafe impl Sync for Connection {}
+
+/// A single X11 connection. Devices created on it keep it alive.
+pub struct Display {
+    connection: Arc<Connection>,
+    _exclusive: std::marker::PhantomData<std::cell::Cell<()>>,
+}
 
 impl Display {
     /// Open an X server connection. `name` should look like `":0"` or
@@ -104,7 +110,10 @@ impl Display {
                 "XOpenDisplay({name:?}) returned NULL — is the X server reachable?"
             )));
         }
-        Ok(Self { raw })
+        Ok(Self {
+            connection: Arc::new(Connection { raw }),
+            _exclusive: std::marker::PhantomData,
+        })
     }
 
     /// Open the display indicated by `$DISPLAY`, or `:0` if unset.
@@ -116,10 +125,10 @@ impl Display {
     /// Default screen index for this display.
     pub fn default_screen(&self) -> i32 {
         // SAFETY: vtable is initialised because we constructed via
-        // `open` which already required it, and self.raw is a valid
+        // `open` which already required it, and self.connection.raw is a valid
         // Display* until Drop runs.
         let vt = sys::vtable().expect("vtable already loaded");
-        unsafe { vt.x11.x_default_screen(self.raw) }
+        unsafe { vt.x11.x_default_screen(self.connection.raw) }
     }
 
     /// Create a `VdpDevice` from this X display.
@@ -134,12 +143,19 @@ impl Display {
         // most defensible way to express "out parameter".
         let mut get_proc: MaybeUninit<VdpGetProcAddress> = MaybeUninit::uninit();
 
-        // SAFETY: self.raw is a valid Display* obtained from
+        // SAFETY: self.connection.raw is a valid Display* obtained from
         // XOpenDisplay; `device` and the get_proc slot are stack
         // locations the callee writes to; no further aliasing.
-        let status = unsafe {
-            vt.vdpau
-                .vdp_device_create_x11(self.raw, screen, &mut device, get_proc.as_mut_ptr())
+        let status = {
+            let _guard = DEVICE_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
+            unsafe {
+                vt.vdpau.vdp_device_create_x11(
+                    self.connection.raw,
+                    screen,
+                    &mut device,
+                    get_proc.as_mut_ptr(),
+                )
+            }
         };
         if status != VDP_STATUS_OK {
             return Err(VdpError::vdp(status, "vdp_device_create_x11"));
@@ -153,7 +169,11 @@ impl Display {
         let get_proc = unsafe { sys::adopt(get_proc) }?;
 
         // Resolve the post-bootstrap dispatch table.
-        let dispatch = Arc::new(Dispatch::resolve(device, get_proc)?);
+        let dispatch = Arc::new(Dispatch::resolve(
+            device,
+            get_proc,
+            Arc::clone(&self.connection),
+        )?);
 
         Ok(VdpDevice {
             handle: device,
@@ -164,11 +184,11 @@ impl Display {
     /// Raw `XDisplay*`. Escape hatch for code that needs to call
     /// libX11 directly via `sys::vtable()`.
     pub fn as_raw(&self) -> *mut XDisplay {
-        self.raw
+        self.connection.raw
     }
 }
 
-impl Drop for Display {
+impl Drop for Connection {
     fn drop(&mut self) {
         // Best-effort close. If the vtable somehow failed to load,
         // we leak the connection rather than panic in drop.
@@ -184,13 +204,32 @@ impl Drop for Display {
 
 // ─────────────────────────── Dispatch table ──────────────────────────────────
 
+/// Keep the display open through destruction, including on a failure
+/// partway through resolving the remaining driver functions.
+struct DeviceOwner {
+    handle: sys::VdpDevice,
+    destroy: FnVdpDeviceDestroy,
+    _connection: Arc<Connection>,
+}
+
+impl Drop for DeviceOwner {
+    fn drop(&mut self) {
+        let _guard = DEVICE_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: only the final owner destroys the handle. Child
+        // resources have already completed their own Drop calls.
+        unsafe {
+            (self.destroy)(self.handle);
+        }
+    }
+}
+
 /// Post-bootstrap dispatch table resolved through `VdpGetProcAddress`.
 ///
 /// Every entry is `unsafe extern "C" fn(...)` — the safe wrappers in
 /// `VdpDevice` are responsible for type-checking arguments and
 /// converting `VdpStatus` to `Result`.
 pub(crate) struct Dispatch {
-    device_destroy: FnVdpDeviceDestroy,
+    _owner: DeviceOwner,
     get_api_version: FnVdpGetApiVersion,
     get_information_string: FnVdpGetInformationString,
     decoder_query_capabilities: FnVdpDecoderQueryCapabilities,
@@ -203,7 +242,11 @@ pub(crate) struct Dispatch {
 }
 
 impl Dispatch {
-    fn resolve(device: sys::VdpDevice, get_proc: VdpGetProcAddress) -> Result<Self, VdpError> {
+    fn resolve(
+        device: sys::VdpDevice,
+        get_proc: VdpGetProcAddress,
+        connection: Arc<Connection>,
+    ) -> Result<Self, VdpError> {
         // Helper: ask VDPAU for the function pointer for `id` and
         // transmute to the right Rust signature.
         unsafe fn fetch<F: dlsym::SymbolType + Copy>(
@@ -241,12 +284,16 @@ impl Dispatch {
         // SAFETY: see `fetch`.
         unsafe {
             Ok(Self {
-                device_destroy: fetch(
-                    device,
-                    get_proc,
-                    VDP_FUNC_ID_DEVICE_DESTROY,
-                    "DEVICE_DESTROY",
-                )?,
+                _owner: DeviceOwner {
+                    handle: device,
+                    destroy: fetch(
+                        device,
+                        get_proc,
+                        VDP_FUNC_ID_DEVICE_DESTROY,
+                        "DEVICE_DESTROY",
+                    )?,
+                    _connection: connection,
+                },
                 get_api_version: fetch(
                     device,
                     get_proc,
@@ -311,18 +358,12 @@ impl Dispatch {
 /// Safe wrapper around a VDPAU `VdpDevice` handle plus the
 /// post-bootstrap dispatch table resolved at creation time.
 ///
-/// Drops invoke `VdpDeviceDestroy`. The wrapper is `Send` (the device
-/// handle is just a `u32`, and the dispatch table is read-only after
-/// resolve) but **not** `Sync` — concurrent VDPAU calls on the same
-/// device are not guaranteed safe across drivers.
+/// The dispatch table owns the native handle and its connection.
+/// Surfaces and decoders share that table until they are dropped.
 pub struct VdpDevice {
     handle: sys::VdpDevice,
     dispatch: Arc<Dispatch>,
 }
-
-// SAFETY: handle is `u32`; Dispatch holds only `unsafe extern "C" fn`
-// pointers which are themselves Send. Do not implement Sync.
-unsafe impl Send for VdpDevice {}
 
 impl VdpDevice {
     /// Raw VDPAU device handle. Escape hatch for code that wants to
@@ -465,20 +506,6 @@ impl VdpDevice {
     }
 }
 
-impl Drop for VdpDevice {
-    fn drop(&mut self) {
-        // Best-effort destroy. Errors are ignored — we have no
-        // sensible way to surface them from drop, and the X
-        // connection close (in Display::drop) will tear down any
-        // remaining resources anyway.
-        // SAFETY: handle was returned by vdp_device_create_x11 and
-        // has not been destroyed previously (Drop only runs once).
-        unsafe {
-            (self.dispatch.device_destroy)(self.handle);
-        }
-    }
-}
-
 // ─────────────────────────── DecoderCaps ─────────────────────────────────────
 
 /// Decoder capability query result, mirroring the five out-parameters
@@ -503,11 +530,8 @@ pub struct DecoderCaps {
 /// Safe wrapper around a `VdpVideoSurface` handle. Drops invoke
 /// `VdpVideoSurfaceDestroy`.
 ///
-/// The wrapper holds an `Arc<Dispatch>` so the dispatch table outlives
-/// the surface even if the parent `VdpDevice` was dropped first
-/// (VDPAU permits child handles to outlive the device handle from a
-/// pure refcount perspective, though it's bad form; the Arc keeps the
-/// function pointer table alive for our `Drop`).
+/// The shared dispatch table retains the native device and its
+/// display, even if the caller drops both wrappers first.
 pub struct VdpVideoSurface {
     handle: sys::VdpVideoSurface,
     width: u32,
@@ -515,10 +539,6 @@ pub struct VdpVideoSurface {
     chroma_type: VdpChromaType,
     dispatch: Arc<Dispatch>,
 }
-
-// SAFETY: handle is `u32`; Arc<Dispatch> is Send because Dispatch is
-// read-only after construction.
-unsafe impl Send for VdpVideoSurface {}
 
 impl VdpVideoSurface {
     /// Raw VDPAU surface handle.
@@ -606,10 +626,6 @@ pub struct VdpDecoder {
     height: u32,
     dispatch: Arc<Dispatch>,
 }
-
-// SAFETY: handle is `u32`; Arc<Dispatch> is Send because Dispatch is
-// read-only after construction.
-unsafe impl Send for VdpDecoder {}
 
 impl VdpDecoder {
     /// Raw VDPAU decoder handle.

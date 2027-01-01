@@ -51,15 +51,12 @@ Encode is intentionally absent — VDPAU has no encode counterpart. Encoders go 
 
 ## Status
 
-The bridge opens an X server connection (libX11 dlopen —
-`XOpenDisplay` / `XCloseDisplay` / `XDefaultScreen`), creates a
-`VdpDevice` via `vdp_device_create_x11`, and resolves the
-post-bootstrap dispatch table (`VdpDeviceDestroy`, `VdpGetApiVersion`,
-`VdpGetInformationString`, `VdpDecoderQueryCapabilities`,
-`VdpDecoderCreate` / `VdpDecoderRender`) through the `VdpGetProcAddress`
-pointer the create call writes back. Safe wrappers — `Display`,
-`VdpDevice`, `DecoderCaps`, `VdpError` — own the lifecycle (Drop calls
-`VdpDeviceDestroy` and `XCloseDisplay`).
+The bridge calls [`XInitThreads`](https://www.x.org/releases/current/doc/libX11/libX11/libX11.html#Using_Xlib_with_Threads)
+before opening its first X display. Applications that also use Xlib
+directly should initialise threading before their own first Xlib call.
+Device creation and destruction are serialised across displays.
+Decoders and surfaces retain their device and X connection through
+cleanup. Frame rendering remains independent across devices.
 
 - A typed `Profile` enum (`oxideav_vdpau::Profile`) has one variant per
   `sys::VDP_DECODER_PROFILE_*` constant (H.264, HEVC, VP9, AV1,

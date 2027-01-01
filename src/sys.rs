@@ -590,12 +590,15 @@ dlsym::library! {
 }
 
 dlsym::library! {
-    /// The three libX11 entry points needed to obtain (and release) a
+    /// The libX11 entry points needed to obtain (and release) a
     /// `Display*` for `vdp_device_create_x11`. Method names are the
     /// crate's snake_case spellings; `#[link_name]` carries the real
     /// Xlib symbol.
     pub struct LibX11 {
         unsafe extern "C" {
+            /// Initialise Xlib for concurrent connections before opening any.
+            #[link_name = "XInitThreads"]
+            pub fn x_init_threads() -> i32;
             /// `XOpenDisplay(display_name)` — see [`FnXOpenDisplay`].
             #[link_name = "XOpenDisplay"]
             pub fn x_open_display(display_name: *const u8) -> *mut XDisplay;
@@ -677,6 +680,12 @@ fn load_vtable() -> Result<Vtable, String> {
     let vdpau =
         unsafe { LibVdpau::load(open(LIBVDPAU)?) }.map_err(|e| format!("{LIBVDPAU}: {e}"))?;
     let x11 = unsafe { LibX11::load(open(LIBX11)?) }.map_err(|e| format!("{LIBX11}: {e}"))?;
+    // OnceLock publishes this table only after Xlib is ready. Separate
+    // Display connections can be opened by concurrent codec probes.
+    // SAFETY: this is the bridge's first Xlib call and takes no arguments.
+    if unsafe { x11.x_init_threads() } == 0 {
+        return Err("XInitThreads failed".into());
+    }
     Ok(Vtable { vdpau, x11 })
 }
 
