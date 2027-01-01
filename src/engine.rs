@@ -224,14 +224,22 @@ pub fn engine_info() {}
 /// error instead of a confusing downstream `VdpDecoderCreate` failure.
 #[cfg(feature = "registry")]
 pub fn validate_device_index(index: u32) -> Result<(), VdpError> {
-    let devices = engine_info();
-    if devices.is_empty() {
-        return Err(VdpError::other("no VDPAU device available"));
-    }
-    if (index as usize) >= devices.len() {
+    // Opening a device suffices to establish availability. Checking an
+    // index needs neither a driver banner nor per-profile queries.
+    let _device = Display::open_from_env()
+        .and_then(|display| display.create_vdp_device())
+        .map_err(|_| VdpError::other("no VDPAU device available"))?;
+    validate_bound_index(index)
+}
+
+/// A decoder bound to a supplied device already has the one device on
+/// that display. Opening the process default display again can probe a
+/// different GPU or fail altogether when using an explicit X server.
+#[cfg(feature = "registry")]
+pub(crate) fn validate_bound_index(index: u32) -> Result<(), VdpError> {
+    if index != 0 {
         return Err(VdpError::other(format!(
-            "vdpau: device_index {index} out of range (0..{})",
-            devices.len()
+            "vdpau: device_index {index} out of range (0..1)"
         )));
     }
     Ok(())
@@ -261,9 +269,13 @@ fn build_codec_caps(device: &VdpDevice) -> Vec<HwCodecCaps> {
         };
         let mut profiles: Vec<String> = Vec::new();
         for p in q.profiles {
-            match device.decoder_caps(p.as_raw()) {
-                Ok(c) if c.supported => profiles.push(p.label().to_string()),
-                _ => {}
+            let supported = if p.as_raw() == q.representative.as_raw() {
+                rep_caps.supported
+            } else {
+                device.decoder_caps(p.as_raw()).is_ok_and(|c| c.supported)
+            };
+            if supported {
+                profiles.push(p.label().to_string());
             }
         }
         out.push(HwCodecCaps {
@@ -289,6 +301,16 @@ fn build_codec_caps(device: &VdpDevice) -> Vec<HwCodecCaps> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "registry")]
+    #[test]
+    fn bound_index_is_local_to_the_supplied_device() {
+        validate_bound_index(0).unwrap();
+        for index in [1, 99, u32::MAX] {
+            let error = validate_bound_index(index).unwrap_err().to_string();
+            assert!(error.contains(&format!("device_index {index} out of range (0..1)")));
+        }
+    }
 
     #[test]
     fn parse_device_name_takes_first_line_trimmed() {

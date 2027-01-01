@@ -467,7 +467,7 @@ impl Vp9VdpauDecoder {
         ivf: &[u8],
     ) -> Result<Self, VdpError> {
         let idx = params.device_index.unwrap_or(0);
-        crate::engine::validate_device_index(idx)?;
+        crate::engine::validate_bound_index(idx)?;
         Self::new(device, ivf)
     }
 

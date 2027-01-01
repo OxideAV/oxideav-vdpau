@@ -78,7 +78,8 @@ impl std::error::Error for VdpError {}
 // ─────────────────────────── Display ─────────────────────────────────────────
 
 // The driver loader shares process state across independent X displays.
-// Serialise device creation and destruction, leaving decoding parallel.
+// Keep X connection setup and teardown in the same critical section
+// as device creation and destruction. Decoding remains parallel.
 static DEVICE_LIFECYCLE: Mutex<()> = Mutex::new(());
 
 struct Connection {
@@ -104,6 +105,7 @@ impl Display {
         let vt = sys::vtable().map_err(VdpError::other)?;
         let cstr = CString::new(name)
             .map_err(|e| VdpError::other(format!("display name has interior NUL: {e}")))?;
+        let _guard = DEVICE_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
         let raw = unsafe { vt.x11.x_open_display(cstr.as_ptr() as *const u8) };
         if raw.is_null() {
             return Err(VdpError::other(format!(
@@ -193,6 +195,7 @@ impl Drop for Connection {
         // Best-effort close. If the vtable somehow failed to load,
         // we leak the connection rather than panic in drop.
         if let Ok(vt) = sys::vtable() {
+            let _guard = DEVICE_LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner());
             // SAFETY: self.raw was allocated by XOpenDisplay; we own
             // it and have not handed out aliasing pointers.
             unsafe {
