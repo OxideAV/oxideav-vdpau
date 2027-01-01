@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.7](https://github.com/OxideAV/oxideav-vdpau/compare/v0.0.6...v0.0.7) - 2027-01-01
+
+### Fixed
+
+- serialize X display lifecycle and avoid reopening bound VDPAU devices
+- serialize VDPAU bootstrap and retain device and display through child cleanup
+
 ## [0.0.6](https://github.com/OxideAV/oxideav-vdpau/compare/v0.0.5...v0.0.6) - 2026-12-27
 
 ### Other
